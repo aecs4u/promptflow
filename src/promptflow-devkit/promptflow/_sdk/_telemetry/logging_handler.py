@@ -9,7 +9,10 @@ import sys
 
 from azure.monitor.opentelemetry.exporter import AzureMonitorLogExporter
 from azure.monitor.opentelemetry.exporter._constants import _APPLICATION_INSIGHTS_EVENT_MARKER_ATTRIBUTE
-from azure.monitor.opentelemetry.exporter._generated.models import TelemetryItem
+try:  # azure-monitor-opentelemetry-exporter >= 1.0.0b57 moved the generated models
+    from azure.monitor.opentelemetry.exporter._generated.exporter.models import TelemetryItem
+except ImportError:
+    from azure.monitor.opentelemetry.exporter._generated.models import TelemetryItem
 from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.util.types import Attributes
