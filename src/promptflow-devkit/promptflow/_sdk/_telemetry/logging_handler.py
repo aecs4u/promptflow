@@ -13,9 +13,15 @@ try:
     from azure.monitor.opentelemetry.exporter._generated.exporter.models import TelemetryItem
 except ImportError:  # Compatibility with exporter releases before the generated module moved.
     from azure.monitor.opentelemetry.exporter._generated.models import TelemetryItem
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.util.types import Attributes
+
+try:
+    # OpenTelemetry 1.46 no longer ships LoggingHandler in the SDK.
+    from opentelemetry.instrumentation.logging.handler import LoggingHandler
+except ImportError:  # OpenTelemetry releases that still have it in the SDK
+    from opentelemetry.sdk._logs import LoggingHandler
 
 try:
     # LogData was removed in OpenTelemetry 1.39 in favor of ReadableLogRecord.
@@ -80,6 +86,10 @@ class PromptFlowSDKExporter(AzureMonitorLogExporter):
         envelope.tags.pop("ai.device.id", None)
         return envelope
 
+    def shutdown(self, **kwargs) -> None:
+        # OpenTelemetry 1.46 passes ``timeout_millis``, which the Azure exporter does not accept yet.
+        super().shutdown()
+
     def _should_collect_stats(self):
         return False
 
@@ -113,11 +123,13 @@ class PromptFlowSDKLogHandler(LoggingHandler):
             # ignore any exceptions, telemetry collection errors shouldn't block an operation
             return
 
-    @staticmethod
-    def _get_attributes(record: logging.LogRecord) -> Attributes:
+    def _get_attributes(self, record: logging.LogRecord) -> Attributes:
         """Get the attributes from the log record.
         Since the value in Attributes cannot be dict,
         otherwise the dict value will be filtered out, so it is necessary to parse dic in this step.
+
+        Since OpenTelemetry 1.46 the base class returns the attributes together with
+        the event name; before that it returned the attributes alone.
         """
         from promptflow._utils.utils import is_in_ci_pipeline
 
@@ -127,27 +139,31 @@ class PromptFlowSDKLogHandler(LoggingHandler):
             "from_ci": is_in_ci_pipeline(),
         }
 
-        attributes = LoggingHandler._get_attributes(record)
-        return {
+        result = super()._get_attributes(record)
+        attributes, *event_name = result if isinstance(result, tuple) else (result,)
+        attributes = {
             # Mark the data as CustomEvents and record the data to CustomEvents.
             _APPLICATION_INSIGHTS_EVENT_MARKER_ATTRIBUTE: True,
             **custom_dimensions,
             **attributes.get("custom_dimensions", {}),
         }
+        return (attributes, *event_name) if event_name else attributes
 
     @classmethod
     def disable_telemetry_logger(cls):
         """Disable opentelemetry's logging to avoid warning affect user experience"""
 
-        from azure.monitor.opentelemetry.exporter.export.logs._exporter import _logger as exporter_logger
-        from opentelemetry._logs._internal import _logger as provider_logger
-        from opentelemetry.sdk._logs._internal import _logger as handler_logger
-        from opentelemetry.sdk._logs._internal.export import _logger as processor_logger
-
-        handler_logger.setLevel(logging.CRITICAL)
-        processor_logger.setLevel(logging.CRITICAL)
-        provider_logger.setLevel(logging.CRITICAL)
-        exporter_logger.setLevel(logging.CRITICAL)
+        # OpenTelemetry 1.46 renamed the ``_logs`` modules, and with them their loggers, to ``logs``.
+        for name in (
+            "azure.monitor.opentelemetry.exporter.export.logs._exporter",
+            "opentelemetry._logs._internal",
+            "opentelemetry.logs._internal",
+            "opentelemetry.sdk._logs._internal",
+            "opentelemetry.sdk.logs._internal",
+            "opentelemetry.sdk._logs._internal.export",
+            "opentelemetry.sdk.logs._internal.export",
+        ):
+            logging.getLogger(name).setLevel(logging.CRITICAL)
 
 
 @functools.lru_cache()

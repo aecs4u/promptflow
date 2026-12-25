@@ -87,9 +87,15 @@ class FlowMonitor:
         import logging
 
         from opentelemetry._logs import set_logger_provider
-        from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+        from opentelemetry.sdk._logs import LoggerProvider
         from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
         from opentelemetry.sdk.resources import SERVICE_NAME, Resource
+
+        try:
+            # OpenTelemetry 1.46 no longer ships LoggingHandler in the SDK.
+            from opentelemetry.instrumentation.logging.handler import LoggingHandler
+        except ImportError:  # OpenTelemetry releases that still have it in the SDK
+            from opentelemetry.sdk._logs import LoggingHandler
 
         resource = Resource(attributes={SERVICE_NAME: "promptflow"})
         logger_provider = LoggerProvider(resource=resource)
